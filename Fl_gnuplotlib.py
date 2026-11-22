@@ -1,13 +1,28 @@
 #!/usr/bin/python3
 
-# A proof-of-concept gnuplot-based plotting widget for FLTK. Not "done", but
-# quite functional. See Fl_gnuplotlib_demo.py and this blog post:
-#
-# http://notes.secretsauce.net/notes/2022/10/17_gnuplot-output-in-an-fltk-widget.html
+# A gnuplot-based plotting widget for FLTK. See Fl_gnuplotlib_demo.py
 
 import sys
+import subprocess
 import fltk
 import gnuplotlib as gp
+
+def _have_nokeys_and_testkey():
+    '''Check if gnuplot supports options for external keyboard routing
+
+I need both "set terminal x11 window XXXX nokeys" and "test key", but they were
+both added to gnuplot at the same time, so I just check for one
+
+    '''
+    if not hasattr(_have_nokeys_and_testkey, '_result'):
+        try:
+            _have_nokeys_and_testkey._result = \
+                0 == subprocess.call( (gp.gnuplot_executable, '-e', 'test key 0'),
+                                      stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL )
+        except:
+            _have_nokeys_and_testkey._result = False
+    return _have_nokeys_and_testkey._result
 
 
 class Fl_Gnuplotlib_Window(fltk.Fl_Window):
@@ -43,11 +58,30 @@ class Fl_Gnuplotlib_Window(fltk.Fl_Window):
         # (which connects to the X server independently)
         fltk.Fl.flush()
 
-        # will barf if we already have a terminal
         gp.add_plot_option(plot_options,
-                           terminal = f'x11 window "0x{xid:x}"')
+                           terminal = f'x11 window "0x{xid:x}" {" nokeys" if _have_nokeys_and_testkey() else ""}')
 
         self._plot = gp.gnuplotlib(**plot_options)
+
+    def handle(self, event):
+        if not _have_nokeys_and_testkey():
+            return super().handle(event)
+
+        if event == fltk.FL_FOCUS or event == fltk.FL_UNFOCUS:
+            return 1
+        if event == fltk.FL_ENTER:
+            self.take_focus()
+            return 1
+        if event == fltk.FL_KEYBOARD and self._plot is not None:
+            key = fltk.Fl.event_key()
+            # Take all ASCII things and the arrow keys
+            if 0x20 <= key <= 0x7e and key != ord('q'):
+                self._plot._safelyWriteToPipe(f'test keypress "{chr(key)}"')
+                return 1
+            if key in (0xff51, 0xff52, 0xff53, 0xff54):  # Left, Up, Right, Down
+                self._plot._safelyWriteToPipe(f'test keypress {key}')
+                return 1
+        return super().handle(event)
 
     def plot(self, *args, **kwargs):
 
