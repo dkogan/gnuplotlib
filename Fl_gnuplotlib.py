@@ -38,6 +38,11 @@ class Fl_Gnuplotlib_Window(fltk.Fl_Window):
             self._delayed_plot_options = plot_options
             return
 
+        # Flush the X connection to ensure the window is created on the
+        # X server before passing the XID to gnuplot's outboard driver
+        # (which connects to the X server independently)
+        fltk.Fl.flush()
+
         # will barf if we already have a terminal
         gp.add_plot_option(plot_options,
                            terminal = f'x11 window "0x{xid:x}"')
