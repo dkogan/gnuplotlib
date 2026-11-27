@@ -4,7 +4,7 @@
 
 import sys
 import subprocess
-import fltk
+from fltk import *
 import gnuplotlib as gp
 
 def _have_nokeys_and_testkey():
@@ -25,8 +25,7 @@ both added to gnuplot at the same time, so I just check for one
     return _have_nokeys_and_testkey._result
 
 
-class Fl_Gnuplotlib_Window(fltk.Fl_Window):
-
+class Fl_Gnuplotlib_Window(Fl_Window):
     def __init__(self, x,y,w,h, **plot_options):
         super().__init__(x,y,w,h)
         self.end()
@@ -47,7 +46,7 @@ class Fl_Gnuplotlib_Window(fltk.Fl_Window):
 
         # Might fail if a buggy pyfltk is used:
         #   https://sourceforge.net/p/pyfltk/mailman/pyfltk-user/thread/87wmpllwt3.fsf%40secretsauce.net/#msg58754412
-        xid = fltk.fl_xid(self)
+        xid = fl_xid(self)
         if xid == 0:
             # I don't have an xid (yet?), so I delay the init
             self._delayed_plot_options = plot_options
@@ -56,7 +55,7 @@ class Fl_Gnuplotlib_Window(fltk.Fl_Window):
         # Flush the X connection to ensure the window is created on the
         # X server before passing the XID to gnuplot's outboard driver
         # (which connects to the X server independently)
-        fltk.Fl.flush()
+        Fl.flush()
 
         gp.add_plot_option(plot_options,
                            terminal = f'x11 window "0x{xid:x}" {" nokeys" if _have_nokeys_and_testkey() else ""}')
@@ -66,14 +65,13 @@ class Fl_Gnuplotlib_Window(fltk.Fl_Window):
     def handle(self, event):
         if not _have_nokeys_and_testkey():
             return super().handle(event)
-
-        if event == fltk.FL_FOCUS or event == fltk.FL_UNFOCUS:
+        if event == FL_FOCUS or event == FL_UNFOCUS:
             return 1
-        if event == fltk.FL_ENTER:
+        if event == FL_ENTER:
             self.take_focus()
             return 1
-        if event == fltk.FL_KEYBOARD and self._plot is not None:
-            key = fltk.Fl.event_key()
+        if event == FL_KEYBOARD and self._plot is not None:
+            key = Fl.event_key()
             # Take all ASCII things and the arrow keys
             if 0x20 <= key <= 0x7e and key != ord('q'):
                 self._plot._safelyWriteToPipe(f'test keypress "{chr(key)}"')
