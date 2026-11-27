@@ -17,7 +17,7 @@ both added to gnuplot at the same time, so I just check for one
     if not hasattr(_have_nokeys_and_testkey, '_result'):
         try:
             _have_nokeys_and_testkey._result = \
-                0 == subprocess.call( (gp.gnuplot_executable, '-e', 'test key 0'),
+                0 == subprocess.call( (gp.gnuplot_executable, '-e', 'test key 0 at 0,0'),
                                       stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL )
         except:
@@ -74,7 +74,7 @@ class Fl_Gnuplotlib_Window(Fl_Window):
             key = Fl.event_key()
             # Take all ASCII things and the arrow keys
             if 0x20 <= key <= 0x7e and key != ord('q'):
-                self._plot._safelyWriteToPipe(f'test keypress "{chr(key)}"')
+                self._plot._safelyWriteToPipe(f'test keypress "{chr(key)}" at {Fl.event_x()},{Fl.event_y()}')
                 return 1
             if key in (0xff51, 0xff52, 0xff53, 0xff54):  # Left, Up, Right, Down
                 self._plot._safelyWriteToPipe(f'test keypress {key}')
