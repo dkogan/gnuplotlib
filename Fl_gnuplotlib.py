@@ -6,24 +6,26 @@ import sys
 import subprocess
 from fltk import *
 import gnuplotlib as gp
+import Xlib
 
-def _have_nokeys_and_testkey():
-    '''Check if gnuplot supports options for external keyboard routing
 
-I need both "set terminal x11 window XXXX nokeys" and "test key", but they were
-both added to gnuplot at the same time, so I just check for one
+import os
 
-    '''
-    if not hasattr(_have_nokeys_and_testkey, '_result'):
+
+def _have_nokeys():
+    '''Check if gnuplot supports "nokeys" for external keyboard routing
+
+and clientmessage
+'''
+    if not hasattr(_have_nokeys, '_result'):
         try:
-            _have_nokeys_and_testkey._result = \
-                0 == subprocess.call( (gp.gnuplot_executable, '-e', 'test key 0 at 0,0'),
+            _have_nokeys._result = \
+                0 == subprocess.call( (gp.gnuplot_executable, '-e', 'set terminal x11 nokeys'),
                                       stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL )
         except:
-            _have_nokeys_and_testkey._result = False
-    return _have_nokeys_and_testkey._result
-
+            _have_nokeys._result = False
+    return _have_nokeys._result
 
 class Fl_Gnuplotlib_Window(Fl_Window):
     def __init__(self, x,y,w,h, **plot_options):
@@ -32,6 +34,9 @@ class Fl_Gnuplotlib_Window(Fl_Window):
 
         self._plot                 = None
         self._delayed_plot_options = None
+        self._gnuplot_x11_window   = None
+        self._xdpy                 = Xlib.display.Display()
+        self._GNUPLOT_KEYPRESS     = self._xdpy.intern_atom('GNUPLOT_KEYPRESS')
 
         self.init_plot(**plot_options)
 
@@ -43,6 +48,7 @@ class Fl_Gnuplotlib_Window(Fl_Window):
             self._plot = None
 
         self._delayed_plot_options = None
+        self._gnuplot_x11_window   = None
 
         # Might fail if a buggy pyfltk is used:
         #   https://sourceforge.net/p/pyfltk/mailman/pyfltk-user/thread/87wmpllwt3.fsf%40secretsauce.net/#msg58754412
@@ -58,26 +64,43 @@ class Fl_Gnuplotlib_Window(Fl_Window):
         Fl.flush()
 
         gp.add_plot_option(plot_options,
-                           terminal = f'x11 window "0x{xid:x}" {" nokeys" if _have_nokeys_and_testkey() else ""}')
+                           terminal = f'x11 window "0x{xid:x}" {" nokeys" if _have_nokeys() else ""}')
 
         self._plot = gp.gnuplotlib(**plot_options)
 
+    def _send_keypress(self, keysym, pixel_x, pixel_y):
+        """Forward a key event to gnuplot_x11 via X11 ClientMessage."""
+
+        if self._gnuplot_x11_window is None:
+            xid = fl_xid(self)
+            if not xid:
+                return
+            children = self._xdpy.create_resource_object('window', xid).query_tree().children
+            if not children:
+                return
+            self._gnuplot_x11_window = children[0]
+
+        event = Xlib.protocol.event.ClientMessage(
+            window      = self._gnuplot_x11_window,
+            client_type = self._GNUPLOT_KEYPRESS,
+            data        = (32, [keysym, pixel_x, pixel_y, 0, 0]))
+        self._gnuplot_x11_window.send_event(event)
+        self._xdpy.flush()
+
     def handle(self, event):
-        if not _have_nokeys_and_testkey():
+        if not _have_nokeys() or self._plot is None:
             return super().handle(event)
         if event == FL_FOCUS or event == FL_UNFOCUS:
             return 1
         if event == FL_ENTER:
             self.take_focus()
             return 1
-        if event == FL_KEYBOARD and self._plot is not None:
+        if event == FL_KEYBOARD:
             key = Fl.event_key()
             # Take all ASCII things and the arrow keys
-            if 0x20 <= key <= 0x7e and key != ord('q'):
-                self._plot._safelyWriteToPipe(f'test keypress "{chr(key)}" at {Fl.event_x()},{Fl.event_y()}')
-                return 1
-            if key in (0xff51, 0xff52, 0xff53, 0xff54):  # Left, Up, Right, Down
-                self._plot._safelyWriteToPipe(f'test keypress {key}')
+            if (0x20 <= key <= 0x7e and key != ord('q')) or \
+               key in (0xff51, 0xff52, 0xff53, 0xff54):  # Left, Up, Right, Down
+                self._send_keypress(key, Fl.event_x(), Fl.event_y())
                 return 1
         return super().handle(event)
 
