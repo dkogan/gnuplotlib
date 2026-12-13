@@ -111,6 +111,6 @@ window.end()
 window.show()
 
 plot_conchoids()
-Fl.add_timeout(1.0, update_cpu)
+update_cpu()
 
 Fl.run()
