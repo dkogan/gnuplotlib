@@ -4,6 +4,7 @@
 
 import sys
 import subprocess
+import ctypes
 from fltk import *
 import gnuplotlib as gp
 import Xlib
@@ -83,7 +84,10 @@ class Fl_Gnuplotlib_Window(Fl_Window):
         event = Xlib.protocol.event.ClientMessage(
             window      = self._gnuplot_x11_window,
             client_type = self._GNUPLOT_KEYPRESS,
-            data        = (32, [keysym, pixel_x, pixel_y, 0, 0]))
+            data        = (32, [keysym,
+                                ctypes.c_uint32(pixel_x).value,
+                                ctypes.c_uint32(pixel_y).value,
+                                0, 0]))
         self._gnuplot_x11_window.send_event(event)
         self._xdpy.flush()
 
