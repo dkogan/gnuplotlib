@@ -69,17 +69,22 @@ class Fl_Gnuplotlib_Window(Fl_Window):
 
         self._plot = gp.gnuplotlib(**plot_options)
 
-    def _send_keypress(self, keysym, pixel_x, pixel_y):
-        """Forward a key event to gnuplot_x11 via X11 ClientMessage."""
-
+    def _get_gnuplot_window(self):
         if self._gnuplot_x11_window is None:
             xid = fl_xid(self)
             if not xid:
-                return
+                return None
             children = self._xdpy.create_resource_object('window', xid).query_tree().children
             if not children:
-                return
+                return None
             self._gnuplot_x11_window = children[0]
+        return self._gnuplot_x11_window
+
+    def _send_keypress(self, keysym, pixel_x, pixel_y):
+        """Forward a key event to gnuplot_x11 via X11 ClientMessage."""
+
+        if self._get_gnuplot_window() is None:
+            return
 
         event = Xlib.protocol.event.ClientMessage(
             window      = self._gnuplot_x11_window,
