@@ -9,6 +9,7 @@ from fltk import *
 import gnuplotlib as gp
 import Xlib
 import Xlib.X
+import Xlib.ext.xinput
 
 
 import os
@@ -97,9 +98,10 @@ class Fl_Gnuplotlib_Window(Fl_Window):
         if self._has_focus:
             self._update_focus_marker()
 
-    # ---- gnuplot's window coming and going ----
-    # gnuplot creates its X window on the first plot, and may recreate it later.
-    # The marker lives inside it, so watch for that and keep the marker with it.
+    # ---- mouse clicks ----
+    # gnuplot's window takes the clicks, so FLTK never sees them. Watch the raw
+    # pointer buttons of the whole screen with XInput2 instead. We also watch
+    # for gnuplot creating/destroying its window, to keep the marker with it.
     def _watch_x(self):
         if self._watching_x:
             return
@@ -108,12 +110,30 @@ class Fl_Gnuplotlib_Window(Fl_Window):
             return
         self._xdpy.create_resource_object('window', xid).change_attributes(
             event_mask = Xlib.X.SubstructureNotifyMask)
+        self._xdpy.screen().root.xinput_select_events(
+            [(Xlib.ext.xinput.AllMasterDevices,
+              Xlib.ext.xinput.RawButtonPressMask)])
         self._xdpy.flush()
         Fl.add_fd(self._xdpy.fileno(), self._x_events)
         self._watching_x = True
 
+    def _pointer_in_widget(self):
+        '''Is the widget (or something in it) the topmost thing under the pointer?
+
+Raw events cover the whole screen: a click on a window stacked over us doesn't
+count'''
+        xid = fl_xid(self)
+        if not xid or not self.visible_r():
+            return False
+        w = self._xdpy.screen().root
+        while w:
+            w = w.query_pointer().child      # next window down, or 0
+            if w and w.id == xid:
+                return True
+        return False
+
     def _x_events(self, *args):
-        update_marker = False
+        clicked = update_marker = False
         while self._xdpy.pending_events():
             e = self._xdpy.next_event()
             if e.type in (Xlib.X.CreateNotify, Xlib.X.DestroyNotify, Xlib.X.MapNotify):
@@ -122,6 +142,13 @@ class Fl_Gnuplotlib_Window(Fl_Window):
                     self._gnuplot_x11_window = None
                     self._destroy_overlay()
                 update_marker = True
+            elif e.type == 35 and e.evtype == Xlib.ext.xinput.RawButtonPress:
+                # Buttons 4-7 are the scroll wheel, which doesn't focus in FLTK
+                if int.from_bytes(e.data[6:10], 'little') <= 3 and \
+                   self._pointer_in_widget():
+                    clicked = True
+        if clicked:
+            self.take_focus()
         if update_marker and self._has_focus:
             self._update_focus_marker()
 
