@@ -8,10 +8,14 @@ import ctypes
 from fltk import *
 import gnuplotlib as gp
 import Xlib
+import Xlib.X
 
 
 import os
 
+# The focus marker is a 1px dotted rectangle, like FLTK's own, inset by this
+# many pixels so it isn't lost against the widget's border
+_FOCUS_INSET = 3
 
 def _have_nokeys():
     '''Check if gnuplot supports "nokeys" for external keyboard routing
@@ -38,12 +42,118 @@ class Fl_Gnuplotlib_Window(Fl_Window):
         self._gnuplot_x11_window   = None
         self._xdpy                 = Xlib.display.Display()
         self._GNUPLOT_KEYPRESS     = self._xdpy.intern_atom('GNUPLOT_KEYPRESS')
+        self._overlay              = None
+        self._has_focus            = False
+        self._watching_x           = False
 
         self.init_plot(**plot_options)
+
+    # ---- focus marker ----
+    # gnuplot's X window covers the whole widget, so FLTK can't draw over it.
+    # The marker is 4 one-pixel strips that are children of gnuplot's window: a
+    # child paints above its parent, so gnuplot redrawing or raising its window
+    # can't bury it. Plain strips (not one big shaped window) keep the clip
+    # region for gnuplot's XOR drawing (zoom box, coords) small and cheap.
+    def _update_focus_marker(self):
+        if self._overlay is None:
+            parent = self._get_gnuplot_window() if self._has_focus else None
+            if parent is None:
+                return
+            scr  = self._xdpy.screen()
+            # 2x2 checkerboard: a 1px strip of it is dotted
+            tile = parent.create_pixmap(2,2,scr.root_depth)
+            gc   = tile.create_gc(foreground=scr.white_pixel)
+            tile.fill_rectangle(gc,0,0,2,2)
+            gc.change(foreground=scr.black_pixel)
+            tile.fill_rectangle(gc,0,0,1,1)
+            tile.fill_rectangle(gc,1,1,1,1)
+            gc.free()
+            self._overlay = [parent.create_window(0,0,1,1,0,scr.root_depth,
+                                                  background_pixmap = tile)
+                             for _ in range(4)]
+            tile.free()
+
+        if self._has_focus:
+            w,h,m = self.w(), self.h(), _FOCUS_INSET
+            lw,lh = max(w-2*m,1), max(h-2*m,1)    # top, bottom, left, right
+            for strip,(x,y,sw,sh) in zip(self._overlay,
+                                         ((m,m,lw,1), (m,h-1-m,lw,1),
+                                          (m,m,1,lh), (w-1-m,m,1,lh))):
+                strip.configure(x=x,y=y,width=sw,height=sh)
+        for strip in self._overlay:
+            if self._has_focus: strip.map()
+            else:               strip.unmap()
+        self._xdpy.flush()
+
+    def _destroy_overlay(self):
+        for strip in self._overlay or ():
+            strip.destroy()
+        if self._overlay:
+            self._xdpy.flush()
+        self._overlay = None
+
+    def resize(self, x,y,w,h):
+        super().resize(x,y,w,h)
+        if self._has_focus:
+            self._update_focus_marker()
+
+    # ---- gnuplot's window coming and going ----
+    # gnuplot creates its X window on the first plot, and may recreate it later.
+    # The marker lives inside it, so watch for that and keep the marker with it.
+    def _watch_x(self):
+        if self._watching_x:
+            return
+        xid = fl_xid(self)
+        if not xid:
+            return
+        self._xdpy.create_resource_object('window', xid).change_attributes(
+            event_mask = Xlib.X.SubstructureNotifyMask)
+        self._xdpy.flush()
+        Fl.add_fd(self._xdpy.fileno(), self._x_events)
+        self._watching_x = True
+
+    def _x_events(self, *args):
+        update_marker = False
+        while self._xdpy.pending_events():
+            e = self._xdpy.next_event()
+            if e.type in (Xlib.X.CreateNotify, Xlib.X.DestroyNotify, Xlib.X.MapNotify):
+                # gnuplot (re)made or lost its window; the marker was in it
+                if e.type != Xlib.X.MapNotify:
+                    self._gnuplot_x11_window = None
+                    self._destroy_overlay()
+                update_marker = True
+        if update_marker and self._has_focus:
+            self._update_focus_marker()
+
+    def close(self):
+        '''Release X resources and stop watching the X connection
+
+Called automatically on destruction. Safe to call more than once; the widget
+cannot be used after this.'''
+        if self._xdpy is None:
+            return
+        if self._watching_x:
+            Fl.remove_fd(self._xdpy.fileno())
+            self._watching_x = False
+        try:
+            self._destroy_overlay()
+        except Exception:
+            pass # the window may already be gone
+        self._plot = None
+        self._xdpy.close()
+        self._xdpy = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def init_plot(self, **plot_options):
         if 'terminal' in plot_options:
             raise Exception("Fl_Gnuplotlib_Window needs control of the terminal, but the user asked for a specific 'terminal'")
+
+        self._destroy_overlay()
 
         if self._plot is not None:
             self._plot = None
@@ -68,6 +178,7 @@ class Fl_Gnuplotlib_Window(Fl_Window):
                            terminal = f'x11 window "0x{xid:x}" {" nokeys" if _have_nokeys() else ""}')
 
         self._plot = gp.gnuplotlib(**plot_options)
+        self._watch_x()
 
     def _get_gnuplot_window(self):
         if self._gnuplot_x11_window is None:
@@ -97,14 +208,13 @@ class Fl_Gnuplotlib_Window(Fl_Window):
         self._xdpy.flush()
 
     def handle(self, event):
-        if not _have_nokeys() or self._plot is None:
-            return super().handle(event)
         if event == FL_FOCUS or event == FL_UNFOCUS:
+            self._has_focus = (event == FL_FOCUS)
+            self._update_focus_marker()
             return 1
-        if event == FL_ENTER:
-            self.take_focus()
-            return 1
-        if event == FL_KEYBOARD:
+        if event == FL_KEYBOARD and _have_nokeys() and self._plot is not None:
+            # FLTK delivers keys only to the focused widget, so this is
+            # focused-only routing
             key = Fl.event_key()
             # Take all ASCII things and the arrow keys
             if (0x20 <= key <= 0x7e and key != ord('q')) or \
@@ -124,3 +234,7 @@ class Fl_Gnuplotlib_Window(Fl_Window):
                 raise Exception("plot has not been initialized. Delayed initialization failed")
 
         self._plot.plot(*args, **kwargs)
+
+        # gnuplot's window may have just appeared: the marker goes in it
+        if self._has_focus:
+            self._update_focus_marker()
