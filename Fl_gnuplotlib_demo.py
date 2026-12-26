@@ -79,6 +79,21 @@ def plot_cpu(*args):
                    title  = 'CPU Usage' )
     Fl.repeat_timeout(1.0, plot_cpu)
 
+def plot_helix(*args):
+
+    th = np.linspace(0, 5*2*np.pi, 1000)
+
+    # shape (N,3)
+    p = nps.cat(np.cos(th), np.sin(th), th/4).T
+
+    # shape (2,N,3)
+    p = nps.cat(p,
+                p * np.array((-1,-1,1)))
+
+    helix_plot.plot(p,
+                    _with = 'lines',
+                    tuplesize = -3)
+
 
 window    = Fl_Window(W_WINDOW, H_WINDOW, "plot demo")
 
@@ -104,7 +119,13 @@ thickness.type(FL_HORIZONTAL)
 thickness.value(1)
 thickness.callback(plot_conchoids)
 
-cpu_plot = Fl_Gnuplotlib_Window(0, H_HALF, W_WINDOW, H_HALF)
+cpu_plot = Fl_Gnuplotlib_Window(0, H_HALF, W_HALF, H_HALF)
+
+helix_plot = Fl_Gnuplotlib_Window(W_HALF, H_HALF, W_HALF, H_HALF,
+                                  _3d    = True,
+                                  square = True,
+                                  _set   = ('xyplane 0',
+                                            'view ,,0.5'),)
 
 window.resizable(window)
 window.end()
@@ -112,5 +133,6 @@ window.show()
 
 plot_conchoids()
 plot_cpu()
+plot_helix()
 
 Fl.run()
