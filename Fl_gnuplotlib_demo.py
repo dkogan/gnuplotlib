@@ -61,7 +61,7 @@ def read_cpu():
 read_cpu() # Read the initial state, to base off of
 cpu_history = np.zeros((N_HISTORY, len(cpu_usage_0))) * np.nan
 
-def update_cpu(*args):
+def plot_cpu(*args):
     global cpu_usage_0
 
     (d_idle, d_total) = read_cpu().T
@@ -77,7 +77,7 @@ def update_cpu(*args):
                    yrange = (-0.1, 1.1),
                    ylabel = 'Usage',
                    title  = 'CPU Usage' )
-    Fl.repeat_timeout(1.0, update_cpu)
+    Fl.repeat_timeout(1.0, plot_cpu)
 
 
 window    = Fl_Window(W_WINDOW, H_WINDOW, "plot demo")
@@ -111,6 +111,6 @@ window.end()
 window.show()
 
 plot_conchoids()
-update_cpu()
+plot_cpu()
 
 Fl.run()
